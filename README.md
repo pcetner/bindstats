@@ -1,9 +1,11 @@
 # BindStats
 
-Track shortcut usage on Omarchy. BindStats stores only the key combinations, action names, and daily counts on your machine.
+An extremely small (14.3 KiB of runtime code) and performant (0.2 ms median save time in testing) terminal utility to track shortcut usage on Omarchy.
 
 ![Terminal report ranking four shortcuts by number of uses](report.png)<br>
-*Running `bindstats` shows your most-used shortcuts and how often you use each one.*
+*The output of `bindstats`*
+
+BindStats increments a counter in memory when Hyprland triggers a configured shortcut. It saves updated counts every five minutes and never captures keystrokes directly.
 
 ## Install
 
