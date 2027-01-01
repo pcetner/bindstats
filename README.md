@@ -5,7 +5,7 @@ A lightweight terminal utility to track shortcut usage on Omarchy. In tests with
 ![Terminal report ranking four shortcuts by number of uses](report.png)<br>
 *The output of `bindstats`*
 
-**How it works**
+**How does it work?**
 - BindStats increments a counter in memory when Hyprland triggers a configured shortcut.
 
 **Does it capture keystrokes?**
