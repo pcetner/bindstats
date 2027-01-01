@@ -1,11 +1,18 @@
 # BindStats
 
-A lightweight terminal utility to track shortcut usage on Omarchy. In tests with 261 shortcuts, BindStats used about 93 KiB of extra Lua memory and added a median of under 5 µs per shortcut.
+A lightweight terminal utility to track shortcut usage on Omarchy. In tests with 261 shortcuts, BindStats used less than 0.1 MiB of additional Lua memory and added a negligible median delay of less than 0.005 ms per shortcut.
 
 ![Terminal report ranking four shortcuts by number of uses](report.png)<br>
 *The output of `bindstats`*
 
-BindStats increments a counter in memory when Hyprland triggers a configured shortcut. It runs inside Hyprland and never captures keystrokes directly. When you add or reassign a shortcut in your Hyprland config, BindStats tracks it automatically after the next reload.
+**How it works**
+- BindStats increments a counter in memory when Hyprland triggers a configured shortcut.
+
+**Does it capture keystrokes?**
+- It runs inside Hyprland and never captures keystrokes directly.
+
+**What about custom keybindings?**
+- When you add or reassign a shortcut in your Hyprland config, BindStats tracks it automatically after the next reload.
 
 ## Install
 
