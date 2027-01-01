@@ -1,15 +1,16 @@
 # BindStats
 
-Find unused shortcuts on Omarchy with Lua-based Hyprland and Python 3. Counts stay local. BindStats never records typed text or clipboard contents.
+Track shortcut usage on Omarchy. BindStats stores only the key combinations, action names, and daily counts on your machine.
 
-![BindStats showing the most used shortcuts](report.png)
+![Terminal report ranking four shortcuts by number of uses](report.png)<br>
+*Running `bindstats` shows your most-used shortcuts and how often you use each one.*
+
+## Install
+
+On Omarchy with Lua-based Hyprland and Python 3, ask your agent to install [pcetner/bindstats](https://github.com/pcetner/bindstats) or run these commands in a terminal.
 
 ```sh
 git clone https://github.com/pcetner/bindstats.git
 cd bindstats && ./setup install
 bindstats
 ```
-
-Try `bindstats --unused --days 30`, `bindstats --key Super+Shift+S` or `bindstats --help`.
-
-Keep the checkout in place. From there, run `git pull && ./setup install` to update or `./setup remove` to uninstall and keep your counts.
