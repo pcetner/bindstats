@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export XDG_STATE_HOME=$(mktemp -d)
+trap 'rm -rf "$XDG_STATE_HOME"' EXIT
+mkdir -m700 "$XDG_STATE_HOME/bindstats"
+BINDSTATS_TEST_ROOT="$XDG_STATE_HOME" lua tests/test.lua
+python3 tests/test-report.py
+python3 tests/test-setup.py

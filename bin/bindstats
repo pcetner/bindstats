@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Report local Hyprland binding activations."""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+from itertools import groupby
+from collections import Counter
+from datetime import date, timedelta
+from pathlib import Path
+
+root = Path(os.environ.get("XDG_STATE_HOME") or Path.home()/".local/state")/"bindstats"
+
+
+def rows(path):
+    with path.open() as stream:
+        for line in stream:
+            n, keys, action = line.rstrip("\n").split("\t", 2)
+            yield (keys, action), None if n == "-" else int(n)
+
+
+KEYS = {
+    **{f"code:{i}": key for i, key in enumerate("1234567890-=", 10)},
+    "code:34": "[", "code:35": "]", "code:49": "`", "code:201": "F23",
+    "mouse:272": "Left click", "mouse:273": "Right click", "mouse:274": "Middle click",
+    "mouse_up": "Scroll up", "mouse_down": "Scroll down", "return": "Enter",
+    "escape": "Esc", "period": ".", "slash": "/", "comma": ",", "print": "PrtSc",
+    "xf86audiolowervolume": "Volume down", "xf86audioraisevolume": "Volume up",
+    "xf86audiomicmute": "Mic mute", "xf86audiomute": "Mute",
+    "xf86kbdlightonoff": "Keyboard light", "xf86poweroff": "Power",
+}
+
+
+# Smart Copy replaced these exact actions without changing their gestures.
+
+def display(keys, action):
+    if keys.startswith("switch:"):
+        _, state, device = keys.split(":", 2)
+        return "Switch " + state, device if action == "(unnamed)" else action
+    if keys == "ALT + Alt_R":
+        return "Right Alt", action
+
+    def key_name(key):
+        if key.lower() in KEYS:
+            return KEYS[key.lower()]
+        if key.startswith("XF86"):
+            name = re.sub(r"^XF86(Audio|Mon)?", "", key).replace("Kbd", "Keyboard")
+            return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name).capitalize()
+        return key.capitalize() if key.isalpha() else key
+
+    return "+".join(key_name(k.strip()) for k in keys.split("+")), action
+
+
+def group(action, keys):
+    if keys.startswith("Switch "):
+        return "Hardware switches"
+    for title, pattern in [
+        ("Clipboard & input", "clipboard|paste|universal|dictation|input|select all"),
+        ("Workspaces", "workspace|scratchpad|quake console"),
+        ("Windows", "window|full screen|full width|monitor|focus"),
+        ("Capture", "screenshot|screenrecord|capture|webcam|color picker"),
+        ("Media & devices", "volume|audio|mute|track|play|pause|brightness|keyboard light|touchpad|display|eject"),
+    ]:
+        if re.search(pattern, action, re.I):
+            return title
+    return "Apps & system"
+
+
+def report(counts, args, period, width, color, untracked):
+    def style(s, code):
+        return f"\033[{code}m{s}\033[0m" if color else s
+
+    def natural(s):
+        return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", s)]
+
+    used, unused, native = [], [], []
+    for (raw, desc), n in counts.items():
+        keys, action = display(raw, desc)
+        if args.search.casefold() not in f"{raw} {desc} {keys} {action}".casefold():
+            continue
+        if (raw, desc) in untracked:
+            if not n:
+                if args.all or args.search:
+                    native.append((keys, action))
+                continue
+            action += " (tracking stopped)"
+        if n:
+            used.append((n, keys, action))
+        elif args.all or args.search:
+            unused.append((group(action, keys), keys, action))
+    used.sort(key=lambda row: (-row[0], natural(row[2]), row[1]))
+    unused.sort(key=lambda row: (row[0], natural(row[2]), row[1]))
+    total = sum(row[0] for row in used)
+    size = len(used) + len(unused) + len(native)
+    width = min(100, max(16, width - 2))
+    lines = []
+
+    def heading(title, detail):
+        label = f"{title}  {detail}"
+        rule = "─" * max(0, width - len(label) - 2)
+        lines.append("")
+        if len(label) > width:
+            lines.extend([style(title, "1;35"), style(str(detail), "36")])
+        else:
+            suffix = style("  " + rule, "2") if rule else ""
+            lines.append(style(title, "1;35") + "  " + style(str(detail), "36") + suffix)
+
+    def entry(prefix, key, action, key_width, offset, active):
+        room = width - offset - key_width - 2
+        if room < 20:
+            wrapped = textwrap.wrap(key, max(1, width-offset))
+            for i, part in enumerate(wrapped):
+                lines.append((prefix if i == 0 else " " * offset) + style(part, "1;36" if active else "36"))
+            lines.extend("  " + s for s in textwrap.wrap(action, width-2))
+        else:
+            parts = textwrap.wrap(action, room) or [""]
+            lines.append(prefix + style(key.ljust(key_width), "1;36" if active else "36") + "  " + parts[0])
+            lines.extend(" " * (width - room) + s for s in parts[1:])
+
+    heading("Keybinds", period)
+    summary = f"{total:,} activation{'s' if total != 1 else ''}  ·  {len(used)} used"
+    if unused:
+        summary += f"  ·  {len(unused)} unused"
+    lines.extend(textwrap.wrap(summary, width))
+    visible = used[:args.limit]
+    if visible:
+        heading("Most used", len(visible))
+        peak = visible[0][0]
+        digits = max(2, len(f"{peak:,}"))
+        key_width = max(len(k) for _, k, _ in visible)
+        bars = min(12, max(0, width - digits - key_width - 38))
+        if bars < 5:
+            bars = 0
+        for count, key, action in visible:
+            prefix = style(f"{count:>{digits},}", "1") + "  "
+            if bars:
+                length = max(1, round(count / peak * bars))
+                prefix += style("━" * length, "36") + style("─" * (bars-length), "2") + "  "
+            entry(prefix, key, action, key_width, digits+2+(bars+2 if bars else 0), True)
+    rest = unused if args.limit is None else unused[:max(0, args.limit-len(used))]
+    for category, items in groupby(rest, key=lambda row: row[0]):
+        items = list(items)
+        heading(category, f"{len(items)} unused")
+        key_width = max(len(k) for _, k, _ in items)
+        for _, key, action in items:
+            entry("", key, action, key_width, 0, False)
+    if args.limit:
+        native = native[:max(0, args.limit - len(used) - len(unused))]
+    if native:
+        heading("Not tracked", len(native))
+        key_width = max(len(k) for k, _ in native)
+        for key, action in sorted(native):
+            entry("", key, action, key_width, 0, False)
+    if not size:
+        if args.key is not None and not args.search and not args.unused:
+            message = "No exact match in the Hyprland binding catalog."
+        elif args.search or args.unused:
+            message = "No matches."
+        else:
+            message = "No activity yet. Use --all to see configured bindings."
+        lines.extend(textwrap.wrap(message, width))
+    if args.limit and size > args.limit:
+        lines.extend(["", style(f"Showing {args.limit} of {size}", "2")])
+    return "\n".join("  " + line if line else "" for line in lines) + "\n\n"
+
+
+def configure_layout():
+    """Hyprland resolves code binds against the first configured layout."""
+    try:
+        devices = json.loads(subprocess.check_output(
+            ["hyprctl", "-j", "devices"], timeout=2, stderr=subprocess.DEVNULL))
+        keyboard = next(k for k in devices["keyboards"] if k["main"])
+        layout = keyboard["layout"].split(",")[0]
+        variant = keyboard.get("variant", "").split(",")[0]
+        if layout == "us" and not variant:
+            return
+        for k in list(KEYS):
+            if k.startswith("code:") and k != "code:201":
+                del KEYS[k]
+        keymap = subprocess.check_output(
+            ["xkbcli", "compile-keymap", "--layout", layout, "--variant", variant],
+            timeout=2, text=True, stderr=subprocess.DEVNULL)
+        codes = dict(re.findall(r"^\s*<([^>]+)>\s*=\s*(\d+);", keymap, re.M))
+        for name, sym in re.findall(r"key <([^>]+)>\s*\{[^}]*?\[\s*(\w+)", keymap):
+            if name in codes:
+                KEYS["code:" + codes[name]] = sym
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, StopIteration):
+        pass
+
+
+def checkpoint():
+    # Request a fresh snapshot from the running session, without a config reload.
+    if os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
+        subprocess.run(["hyprctl", "eval", "if bindstats_flush then bindstats_flush() end"],
+                       check=True, timeout=3, stdout=subprocess.DEVNULL)
+
+
+def chord(value):
+    parts = [part.strip().casefold() for part in value.split("+")]
+    return sorted(parts[:-1]), parts[-1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("search", nargs="?", default="", help="filter by shortcut or action, e.g. paste")
+    parser.add_argument("--days", type=int, help="last N calendar days including today (default all time)")
+    parser.add_argument("--all", action="store_true", help="include unused bindings")
+    parser.add_argument("--unused", action="store_true", help="only current bindings with no recorded use in this period")
+    parser.add_argument("--key", help="look up an exact configured shortcut, e.g. Super+Shift+S")
+    parser.add_argument("--limit", type=int, help="show at most N rows")
+    parser.add_argument("--no-pager", action="store_true", help="print long reports directly")
+    parser.add_argument("--reset", action="store_true", help="confirm deletion of all daily counts")
+    args = parser.parse_args()
+    if any(n is not None and n < 1 for n in (args.days, args.limit)):
+        parser.error("days and limit must be positive")
+    if not (root/"bindings.tsv").exists():
+        parser.error("no binding catalog yet. Check hyprctl configerrors")
+    if args.reset:
+        if input("Delete all BindStats history? Type RESET to confirm: ") != "RESET":
+            print("Cancelled.")
+            return
+        checkpoint()
+        for path in root.glob("????-??-??.tsv"):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.tsv", path.name):
+                path.unlink()
+        print("History cleared.")
+        return
+    try:
+        checkpoint()
+    except (OSError, subprocess.SubprocessError):
+        print("Showing the last saved counts.", file=sys.stderr)
+    configure_layout()
+    catalog = dict(rows(root/"bindings.tsv"))
+    untracked = {key for key, n in catalog.items() if n is None}
+    counts = Counter(dict.fromkeys(catalog, 0))
+    today = date.today()
+    start = today - timedelta(days=args.days-1) if args.days else date.min
+    for path in root.glob("????-??-??.tsv"):
+        if start <= date.fromisoformat(path.stem) <= today:
+            counts.update(dict(rows(path)))
+    if args.key is not None or args.unused:
+        args.all = True
+        target = chord(args.key) if args.key is not None else None
+        counts = {binding: counts[binding] for binding in catalog
+                  if (not args.unused or (binding not in untracked and not counts[binding]))
+                  and (target is None or target in (chord(binding[0]), chord(display(*binding)[0])))}
+    period = "All time" if not args.days else ("Today" if args.days == 1 else f"Last {args.days} days")
+    terminal = sys.stdout.isatty() and os.getenv("TERM") != "dumb"
+    width, height = shutil.get_terminal_size()
+    output = report(counts, args, period, width, terminal and not os.getenv("NO_COLOR"), untracked)
+    if (terminal and sys.stdin.isatty() and not args.no_pager and
+            output.count("\n") >= height and shutil.which("less")):
+        pager = ["less", "-R", "-+X", "-PsSpace  next page    /  search    q  quit"]
+        subprocess.run(pager, input=output, text=True)
+    else:
+        sys.stdout.write(output)
+
+
+if __name__ == "__main__":
+    main()

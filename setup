@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Connect this checkout to the current user's Omarchy desktop."""
+import argparse
+import os
+import subprocess
+from pathlib import Path
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("action", choices=["install", "remove"])
+args = parser.parse_args()
+source = Path(__file__).resolve().parent
+home = Path.home()
+config = Path(os.getenv("XDG_CONFIG_HOME") or home/".config")
+state = Path(os.getenv("XDG_STATE_HOME") or home/".local/state")/"bindstats"
+main = config/"hypr/hyprland.lua"
+cli = home/".local/bin/bindstats"
+hook = config/"hypr/bindstats.lua"
+links = {cli: source/"bin/bindstats", hook: source/"bindstats.lua"}
+line = 'pcall(require, "hypr.bindstats") -- BindStats\n'
+marker = 'require("default.hypr.omarchy")'
+original = main.read_text()
+install = args.action == "install"
+if install:
+    if marker not in original:
+        raise SystemExit("Omarchy bootstrap not found. No changes made.")
+    for path, target in links.items():
+        if (path.exists() or path.is_symlink()) and not (path.is_symlink() and path.resolve() == target):
+            raise SystemExit(f"Refusing to replace {path}")
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for path, target in links.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_symlink():
+            path.symlink_to(target)
+    updated = original.replace('require("hypr.bindstats")\n', line)
+    if line not in updated:
+        updated = updated.replace(marker, line + marker, 1)
+else:
+    updated = original.replace(line, "")
+if original != updated:
+    main.write_text(updated)
+subprocess.run(["hyprctl", "reload"], check=True)
+errors = subprocess.check_output(["hyprctl", "configerrors"], text=True).strip()
+if errors:
+    raise SystemExit(errors)
+if not install:
+    for path, target in links.items():
+        if path.is_symlink() and path.resolve() == target:
+            path.unlink()
